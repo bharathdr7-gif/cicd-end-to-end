@@ -16,6 +16,20 @@ pipeline {
             }
         }
 
+        stage('Unit Testing') {
+            steps {
+                echo 'Running Django Unit Tests'
+
+                sh '''
+                    docker run --rm \
+                        -e PYTHONDONTWRITEBYTECODE=1 \
+                        -v "$WORKSPACE":/app \
+                        -w /app \
+                        python:3.10 \
+                        bash -c "pip install django==3.2 && python manage.py test"
+                '''
+            }
+        }
         stage('Build Docker'){
             steps {
                 script {
