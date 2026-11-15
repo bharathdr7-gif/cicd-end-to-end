@@ -1,18 +1,18 @@
 pipeline {
-    
-    agent any 
-    
+
+    agent any
+
     environment {
         IMAGE_TAG = "${BUILD_NUMBER}"
     }
-    
+
     stages {
-        
-        stage('Checkout'){
+
+        stage('Checkout') {
             steps {
-                git credentialsId: 'github-credentials', 
+                git credentialsId: 'github-credentials',
                     url: 'https://github.com/bharathdr7-gif/cicd-end-to-end',
-                    branch: 'main'
+                    branch: 'security/trivy-django-upgrade'
             }
         }
 
@@ -25,19 +25,34 @@ pipeline {
                         -e PYTHONDONTWRITEBYTECODE=1 \
                         -v "$WORKSPACE":/app \
                         -w /app \
-                        python:3.10 \
-                        bash -c "pip install django==3.2 && python manage.py test"
+                        python:3.12-slim \
+                        bash -c 'pip install --no-cache-dir "Django>=5.2,<5.3" && python manage.py test'
                 '''
             }
         }
-        stage('Build Docker'){
+
+        stage('Build Docker') {
             steps {
-                script {
-                    sh '''
-                        echo 'Build Docker Image'
-                        docker build -t bharathdr7/cicd-e2e:${BUILD_NUMBER} .
-                    '''
-                }
+                echo 'Building Docker Image'
+
+                sh '''
+                    docker build -t bharathdr7/cicd-e2e:${BUILD_NUMBER} .
+                '''
+            }
+        }
+
+        stage('Trivy Security Scan') {
+            steps {
+                echo 'Scanning Docker Image for HIGH and CRITICAL vulnerabilities'
+
+                sh '''
+                    trivy image \
+                        --scanners vuln \
+                        --severity HIGH,CRITICAL \
+                        --ignore-unfixed \
+                        --exit-code 0 \
+                        bharathdr7/cicd-e2e:${BUILD_NUMBER}
+                '''
             }
         }
 
@@ -65,15 +80,15 @@ pipeline {
             }
         }
 
-        stage('Checkout K8S manifest SCM'){
+        stage('Checkout K8S manifest SCM') {
             steps {
-                git credentialsId: 'github-credentials', 
+                git credentialsId: 'github-credentials',
                     url: 'https://github.com/bharathdr7-gif/cicd-demo-manifests-repo.git',
                     branch: 'main'
             }
         }
 
-        stage('Update K8S manifest & push to Repo'){
+        stage('Update K8S manifest & push to Repo') {
             steps {
                 script {
                     withCredentials([
@@ -95,8 +110,6 @@ pipeline {
 
                             git add deploy.yaml
                             git commit -m "Updated deploy yaml | Jenkins Pipeline" || true
-
-                            git remote -v
 
                             git push https://${GIT_USERNAME}:${GIT_PASSWORD}@github.com/bharathdr7-gif/cicd-demo-manifests-repo.git HEAD:main
                         '''
