@@ -1,0 +1,14 @@
+.git
+.github
+.env
+.env.*
+*.pem
+*.key
+__pycache__
+*.py[cod]
+*.sqlite3
+minikube-linux-amd64
+.venv
+venv
+.pytest_cache
+.coverage

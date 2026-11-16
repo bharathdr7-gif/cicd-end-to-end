@@ -9,7 +9,10 @@ WORKDIR /app
 
 RUN pip install --no-cache-dir "Django>=5.2,<5.3"
 
-COPY . .
+COPY manage.py ./
+COPY todoApp/ ./todoApp/
+COPY todos/ ./todos/
+COPY staticfiles/ ./staticfiles/
 
 RUN python manage.py migrate
 
