@@ -10,3 +10,7 @@ db.sqlite3
 
 # Environment files
 .env
+
+# Local settings backup
+
+todoApp/settings.py.backup

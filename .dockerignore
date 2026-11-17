@@ -3,6 +3,7 @@
 .env
 .env.*
 *.pem
+!global-bundle.pem
 *.key
 __pycache__
 *.py[cod]
