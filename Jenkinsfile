@@ -1,5 +1,4 @@
 pipeline {
-
     agent any
 
     environment {
@@ -23,26 +22,21 @@ pipeline {
                 sh '''
                     docker run --rm \
                         -e DJANGO_SECRET_KEY='ci-test-only-key-not-for-production' \
-                        -e DB_ENGINE=sqlite \      
+                        -e DB_ENGINE=sqlite \
                         -e PYTHONDONTWRITEBYTECODE=1 \
                         -v "$WORKSPACE":/app \
                         -w /app \
                         python:3.12-slim \
-                        bash -c 'pip install --no-cache-dir --only-binary=:all: -r requirements.txt && python manage.py test'
+                        bash -c 'pip install --no-cache-dir --only-binary=:all: --require-hashes -r requirements.txt && python manage.py test'
                 '''
             }
         }
 
         stage('SonarQube Analysis') {
             steps {
-                echo 'Running SonarQube Cloud Analysis'
+                echo 'Running SonarCloud Analysis'
 
-                withCredentials([
-                    string(
-                        credentialsId: 'sonarcloud-token',
-                        variable: 'SONAR_TOKEN'
-                    )
-                ]) {
+                withCredentials([string(credentialsId: 'sonarcloud-token', variable: 'SONAR_TOKEN')]) {
                     sh '''
                         /opt/sonar-scanner/bin/sonar-scanner \
                             -Dsonar.host.url=https://sonarcloud.io \
@@ -82,13 +76,11 @@ pipeline {
         stage('Push the artifacts') {
             steps {
                 script {
-                    withCredentials([
-                        usernamePassword(
-                            credentialsId: 'dockerhub-credentials',
-                            usernameVariable: 'DOCKER_USERNAME',
-                            passwordVariable: 'DOCKER_PASSWORD'
-                        )
-                    ]) {
+                    withCredentials([usernamePassword(
+                        credentialsId: 'dockerhub-credentials',
+                        usernameVariable: 'DOCKER_USERNAME',
+                        passwordVariable: 'DOCKER_PASSWORD'
+                    )]) {
                         sh '''
                             echo "$DOCKER_PASSWORD" | docker login \
                                 -u "$DOCKER_USERNAME" \
@@ -114,25 +106,22 @@ pipeline {
         stage('Update K8S manifest & push to Repo') {
             steps {
                 script {
-                    withCredentials([
-                        usernamePassword(
-                            credentialsId: 'github-credentials',
-                            usernameVariable: 'GIT_USERNAME',
-                            passwordVariable: 'GIT_PASSWORD'
-                        )
-                    ]) {
+                    withCredentials([usernamePassword(
+                        credentialsId: 'github-credentials',
+                        usernameVariable: 'GIT_USERNAME',
+                        passwordVariable: 'GIT_PASSWORD'
+                    )]) {
                         sh '''
-                            cat deploy.yaml
+                            echo "Updating Kubernetes deployment image"
 
                             sed -i "s|bharathdr7/cicd-e2e:[0-9]*|bharathdr7/cicd-e2e:${BUILD_NUMBER}|g" deploy.yaml
-
-                            cat deploy.yaml
 
                             git config user.name "Jenkins"
                             git config user.email "jenkins@localhost"
 
                             git add deploy.yaml
-                            git commit -m "Updated deploy yaml | Jenkins Pipeline" || true
+
+                            git commit -m "Updated deployment image to build ${BUILD_NUMBER}" || true
 
                             git push https://${GIT_USERNAME}:${GIT_PASSWORD}@github.com/bharathdr7-gif/cicd-demo-manifests-repo.git HEAD:main
                         '''
