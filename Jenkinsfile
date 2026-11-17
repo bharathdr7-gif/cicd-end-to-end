@@ -32,6 +32,27 @@ pipeline {
             }
         }
 
+        stage('SonarQube Analysis') {
+            steps {
+                echo 'Running SonarQube Cloud Analysis'
+
+                withCredentials([
+                    string(
+                        credentialsId: 'sonarcloud-token',
+                        variable: 'SONAR_TOKEN'
+                    )
+                ]) {
+                    sh '''
+                        /opt/sonar-scanner/bin/sonar-scanner \
+                            -Dsonar.host.url=https://sonarcloud.io \
+                            -Dsonar.organization=bharathdr7-gif \
+                            -Dsonar.projectKey=bharathdr7-gif_cicd-end-to-end \
+                            -Dsonar.branch.name=security/trivy-django-upgrade
+                    '''
+                }
+            }
+        }
+
         stage('Build Docker') {
             steps {
                 echo 'Building Docker Image'
