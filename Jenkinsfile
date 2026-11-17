@@ -23,6 +23,7 @@ pipeline {
                 sh '''
                     docker run --rm \
                         -e DJANGO_SECRET_KEY='ci-test-only-key-not-for-production' \
+                        -e DB_ENGINE=sqlite \      
                         -e PYTHONDONTWRITEBYTECODE=1 \
                         -v "$WORKSPACE":/app \
                         -w /app \
