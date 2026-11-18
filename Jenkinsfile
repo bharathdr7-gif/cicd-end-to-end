@@ -39,12 +39,37 @@ pipeline {
 
         stage('SonarQube Analysis') {
             steps {
-                echo 'Running SonarCloud Analysis with debug logging'
+                echo 'Running SonarCloud Analysis with Node.js diagnostics'
 
                 withCredentials([
                     string(credentialsId: 'sonarcloud-token', variable: 'SONAR_TOKEN')
                 ]) {
                     sh '''
+                        set +e
+
+                        LOG_FILE="$WORKSPACE/sonar-node-diagnostics.log"
+
+                        # Start background diagnostic watcher
+                        (
+                            while true; do
+                                echo "===== $(date) =====" >> "$LOG_FILE"
+
+                                echo "--- Node.js processes ---" >> "$LOG_FILE"
+                                pgrep -af 'node-runtime/node|bridge-bundle|server.cjs' >> "$LOG_FILE" 2>&1
+
+                                echo "--- Memory usage ---" >> "$LOG_FILE"
+                                free -m >> "$LOG_FILE"
+
+                                echo "--- Listening TCP ports ---" >> "$LOG_FILE"
+                                ss -ltnp >> "$LOG_FILE" 2>&1
+
+                                sleep 5
+                            done
+                        ) &
+
+                        WATCHER_PID=$!
+
+                        # Run SonarCloud analysis
                         /opt/sonar-scanner/bin/sonar-scanner -X \
                             -Dsonar.host.url=https://sonarcloud.io \
                             -Dsonar.organization=bharathdr7-gif \
@@ -52,6 +77,17 @@ pipeline {
                             -Dsonar.exclusions=staticfiles/css/style.css \
                             -Dsonar.branch.name=security/trivy-django-upgrade \
                             -Dsonar.token="$SONAR_TOKEN"
+
+                        SONAR_STATUS=$?
+
+                        # Stop diagnostic watcher
+                        kill "$WATCHER_PID" 2>/dev/null
+                        wait "$WATCHER_PID" 2>/dev/null
+
+                        echo "===== SonarCloud diagnostic results ====="
+                        cat "$LOG_FILE"
+
+                        exit "$SONAR_STATUS"
                     '''
                 }
             }
@@ -61,9 +97,7 @@ pipeline {
             steps {
                 echo 'Building Docker Image'
 
-                sh '''
-                    docker build -t ${DOCKER_IMAGE}:${BUILD_NUMBER} .
-                '''
+                sh 'docker build -t ${DOCKER_IMAGE}:${BUILD_NUMBER} .'
             }
         }
 
@@ -104,46 +138,20 @@ pipeline {
             }
         }
 
-        /* TEMPORARILY DISABLED: RDS migration pending
-        stage('Checkout GitOps Repository') {
-            steps {
-                echo 'Checking out GitOps repository'
-
-                dir('gitops') {
-                    git branch: "${GITOPS_BRANCH}",
-                        credentialsId: 'github-credentials',
-                        url: "${GITOPS_REPO}"
-                }
-            }
-        }
-
-        stage('Update Kubernetes Manifest') {
-            steps {
-                echo 'Updating Kubernetes Deployment Image'
-
-                dir('gitops') {
-                    sh '''
-                        sed -i "s|image: bharathdr7/cicd-e2e:.*|image: bharathdr7/cicd-e2e:${BUILD_NUMBER}|" deploy.yaml
-
-                        git config user.name "Bharath D R"
-                        git config user.email "bharathdr7@gmail.com"
-
-                        git add deploy.yaml
-                        git commit -m "Update application image to build ${BUILD_NUMBER}" || true
-                    '''
-
-                    withCredentials([
-                        gitUsernamePassword(
-                            credentialsId: 'github-credentials',
-                            gitToolName: 'Default'
-                        )
-                    ]) {
-                        sh 'git push origin main'
-                    }
-                }
-            }
-        }
-        */
+        /*
+         * TEMPORARILY DISABLED:
+         * RDS PostgreSQL migration is pending.
+         * Enable these stages only after the migration Job succeeds
+         * and the database migration is verified.
+         *
+         * stage('Checkout GitOps Repository') {
+         *     ...
+         * }
+         *
+         * stage('Update Kubernetes Manifest') {
+         *     ...
+         * }
+         */
     }
 
     post {
