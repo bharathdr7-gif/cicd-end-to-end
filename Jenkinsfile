@@ -39,13 +39,13 @@ pipeline {
 
         stage('SonarQube Analysis') {
             steps {
-                echo 'Running SonarCloud Analysis'
+                echo 'Running SonarCloud Analysis with debug logging'
 
                 withCredentials([
                     string(credentialsId: 'sonarcloud-token', variable: 'SONAR_TOKEN')
                 ]) {
                     sh '''
-                        /opt/sonar-scanner/bin/sonar-scanner \
+                        /opt/sonar-scanner/bin/sonar-scanner -X \
                             -Dsonar.host.url=https://sonarcloud.io \
                             -Dsonar.organization=bharathdr7-gif \
                             -Dsonar.projectKey=bharathdr7-gif_cicd-end-to-end \
