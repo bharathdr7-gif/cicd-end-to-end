@@ -49,27 +49,21 @@ pipeline {
 
                         LOG_FILE="$WORKSPACE/sonar-node-diagnostics.log"
 
-                        # Start background diagnostic watcher
                         (
                             while true; do
                                 echo "===== $(date) =====" >> "$LOG_FILE"
-
                                 echo "--- Node.js processes ---" >> "$LOG_FILE"
                                 pgrep -af 'node-runtime/node|bridge-bundle|server.cjs' >> "$LOG_FILE" 2>&1
-
                                 echo "--- Memory usage ---" >> "$LOG_FILE"
                                 free -m >> "$LOG_FILE"
-
                                 echo "--- Listening TCP ports ---" >> "$LOG_FILE"
                                 ss -ltnp >> "$LOG_FILE" 2>&1
-
                                 sleep 5
                             done
                         ) &
 
                         WATCHER_PID=$!
 
-                        # Run SonarCloud analysis
                         /opt/sonar-scanner/bin/sonar-scanner -X \
                             -Dsonar.host.url=https://sonarcloud.io \
                             -Dsonar.organization=bharathdr7-gif \
@@ -80,7 +74,6 @@ pipeline {
 
                         SONAR_STATUS=$?
 
-                        # Stop diagnostic watcher
                         kill "$WATCHER_PID" 2>/dev/null
                         wait "$WATCHER_PID" 2>/dev/null
 
@@ -96,7 +89,6 @@ pipeline {
         stage('Build Docker') {
             steps {
                 echo 'Building Docker Image'
-
                 sh 'docker build -t ${DOCKER_IMAGE}:${BUILD_NUMBER} .'
             }
         }
@@ -127,6 +119,7 @@ pipeline {
                     )
                 ]) {
                     sh '''
+                        set +x
                         echo "$DOCKER_PASSWORD" | docker login \
                             -u "$DOCKER_USER" --password-stdin
 
@@ -138,20 +131,78 @@ pipeline {
             }
         }
 
-        /*
-         * TEMPORARILY DISABLED:
-         * RDS PostgreSQL migration is pending.
-         * Enable these stages only after the migration Job succeeds
-         * and the database migration is verified.
-         *
-         * stage('Checkout GitOps Repository') {
-         *     ...
-         * }
-         *
-         * stage('Update Kubernetes Manifest') {
-         *     ...
-         * }
-         */
+        stage('Checkout GitOps Repository') {
+            steps {
+                echo 'Checking out GitOps repository'
+
+                dir('gitops') {
+                    git branch: "${GITOPS_BRANCH}",
+                        credentialsId: 'github-credentials',
+                        url: "${GITOPS_REPO}"
+                }
+            }
+        }
+
+        stage('Update Kubernetes Manifest') {
+            steps {
+                echo 'Updating Kubernetes deployment image'
+
+                dir('gitops') {
+                    sh '''
+                        set -e
+
+                        sed -i -E \
+                          "s|(image: bharathdr7/cicd-e2e:)[^[:space:]]+|\\1${BUILD_NUMBER}|" \
+                          deploy.yaml
+
+                        echo "Updated image:"
+                        grep 'image:' deploy.yaml
+
+                        git diff --check
+                        git diff -- deploy.yaml
+                    '''
+                }
+            }
+        }
+
+        stage('Commit and Push GitOps Changes') {
+            steps {
+                echo 'Committing and pushing GitOps changes'
+
+                dir('gitops') {
+                    withCredentials([
+                        usernamePassword(
+                            credentialsId: 'github-credentials',
+                            usernameVariable: 'GIT_USERNAME',
+                            passwordVariable: 'GIT_TOKEN'
+                        )
+                    ]) {
+                        sh '''
+                            set -e
+                            set +x
+
+                            git config user.name "Jenkins CI"
+                            git config user.email "jenkins@users.noreply.github.com"
+
+                            if git diff --quiet -- deploy.yaml; then
+                                echo "No manifest changes to commit"
+                                exit 0
+                            fi
+
+                            git add deploy.yaml
+                            git commit -m "Deploy cicd-e2e image ${BUILD_NUMBER}"
+
+                            AUTH=$(printf '%s:%s' "$GIT_USERNAME" "$GIT_TOKEN" | base64 | tr -d '\\n')
+
+                            git -c http.extraheader="AUTHORIZATION: basic $AUTH" \
+                                push origin "HEAD:${GITOPS_BRANCH}"
+
+                            unset AUTH
+                        '''
+                    }
+                }
+            }
+        }
     }
 
     post {
