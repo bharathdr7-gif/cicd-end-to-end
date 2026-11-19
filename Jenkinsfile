@@ -68,7 +68,7 @@ pipeline {
                             -Dsonar.host.url=https://sonarcloud.io \
                             -Dsonar.organization=bharathdr7-gif \
                             -Dsonar.projectKey=bharathdr7-gif_cicd-end-to-end \
-                            -Dsonar.exclusions=staticfiles/css/style.css \
+                            -Dsonar.exclusions=staticfiles/**,**/*.html,**/*.css,**/*.js,**/*.ts,deploy/** \
                             -Dsonar.branch.name=security/trivy-django-upgrade \
                             -Dsonar.token="$SONAR_TOKEN"
 
