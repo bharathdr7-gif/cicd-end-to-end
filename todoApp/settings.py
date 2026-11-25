@@ -91,8 +91,7 @@ else:
             'HOST': os.environ.get('DB_HOST', ''),
             'PORT': os.environ.get('DB_PORT', '5432'),
             'OPTIONS': {
-                'sslmode': os.environ.get('DB_SSLMODE', 'verify-full'),
-                'sslrootcert': '/app/global-bundle.pem',
+                'sslmode': os.environ.get('DB_SSLMODE', 'disable'),
             },
         }
     }
