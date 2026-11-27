@@ -14,3 +14,6 @@ db.sqlite3
 # Local settings backup
 
 todoApp/settings.py.backup
+
+# Python virtual environment
+.venv/

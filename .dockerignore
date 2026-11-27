@@ -13,3 +13,6 @@ minikube-linux-amd64
 venv
 .pytest_cache
 .coverage
+static/
+media/
+*.log
