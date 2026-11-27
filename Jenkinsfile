@@ -32,7 +32,7 @@ pipeline {
                         -v "$WORKSPACE":/app \
                         -w /app \
                         python:3.12-slim \
-                        bash -c 'pip install --no-cache-dir --only-binary=:all: --require-hashes -r requirements.txt && python manage.py test'
+                        bash -c 'pip install --no-cache-dir --only-binary=:all: --require-hashes -r requirements.txt && python manage.py collectstatic --noinput && python manage.py test'
                 '''
             }
         }
