@@ -1,0 +1,24 @@
+name: Self Hosted Runner Test
+
+on:
+  workflow_dispatch:
+
+jobs:
+  runner-test:
+    runs-on: self-hosted
+
+    steps:
+      - name: Check hostname
+        run: hostname
+
+      - name: Check Linux user
+        run: whoami
+
+      - name: Check Docker
+        run: docker --version
+
+      - name: Check Git
+        run: git --version
+
+      - name: Success message
+        run: echo "GitHub Actions successfully executed on AWS EC2!"
