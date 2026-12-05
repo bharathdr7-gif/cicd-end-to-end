@@ -1,0 +1,68 @@
+name: GitOps Manifest Update
+
+on:
+  push:
+    branches:
+      - security/trivy-django-upgrade
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  update-gitops:
+    name: Update Kubernetes Manifests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout GitOps Repository
+        uses: actions/checkout@v4
+        with:
+          repository: bharathdr7-gif/cicd-demo-manifests-repo
+          ref: main
+          token: ${{ secrets.GITOPS_TOKEN }}
+          path: gitops
+
+      - name: Update Docker Image Tags
+        working-directory: gitops
+        run: |
+          set -e
+
+          NEW_IMAGE="bharathdr7/cicd-e2e:${{ github.sha }}"
+
+          echo "New Docker image: $NEW_IMAGE"
+
+          sed -i -E \
+            "s|(image: bharathdr7/cicd-e2e:)[^[:space:]]+|\1${{ github.sha }}|" \
+            deploy.yaml migration-job.yaml
+
+          echo "Updated Deployment image:"
+          grep 'image:' deploy.yaml
+
+          echo "Updated Migration Job image:"
+          grep 'image:' migration-job.yaml
+
+          git diff --check
+          git diff -- deploy.yaml migration-job.yaml
+
+      - name: Commit and Push GitOps Changes
+        working-directory: gitops
+        run: |
+          set -e
+
+          git config user.name "GitHub Actions"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          git add deploy.yaml migration-job.yaml
+
+          if git diff --cached --quiet; then
+            echo "No GitOps manifest changes detected."
+            exit 0
+          fi
+
+          git commit -m "Deploy cicd-e2e image ${{ github.sha }}"
+
+          git push origin main
+
+          echo "GitOps repository updated successfully."
