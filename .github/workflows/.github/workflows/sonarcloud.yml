@@ -1,0 +1,36 @@
+name: SonarCloud Analysis
+
+on:
+  push:
+    branches:
+      - security/trivy-django-upgrade
+
+  pull_request:
+    branches:
+      - security/trivy-django-upgrade
+
+  workflow_dispatch:
+
+jobs:
+  sonarcloud:
+    name: SonarCloud Code Analysis
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run SonarCloud Analysis
+        uses: SonarSource/sonarqube-scan-action@v5
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+        with:
+          args: >
+            -Dsonar.organization=bharathdr7-gif
+            -Dsonar.projectKey=bharathdr7-gif_cicd-end-to-end
+            -Dsonar.host.url=https://sonarcloud.io
+            -Dsonar.exclusions=staticfiles/**,**/*.html,**/*.css,**/*.js,**/*.ts,deploy/**
