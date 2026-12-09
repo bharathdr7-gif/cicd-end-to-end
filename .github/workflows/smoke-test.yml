@@ -1,0 +1,100 @@
+name: Application Smoke Test
+
+on:
+  workflow_run:
+    workflows:
+      - Deployment Validation
+    types:
+      - completed
+
+permissions:
+  contents: read
+
+jobs:
+  smoke-test:
+    name: Verify Django Application
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    runs-on: self-hosted
+
+    steps:
+      - name: Checkout Application Repository
+        uses: actions/checkout@v4
+
+      - name: Configure SSH Key
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.JENKINS_TUNNEL_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+
+          KEY_FILE=$(mktemp)
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+
+          echo "SSH_KEY_FILE=$KEY_FILE" >> "$GITHUB_ENV"
+
+      - name: Start Application SSH Tunnel
+        run: |
+          ssh -i "$SSH_KEY_FILE" \
+            -N \
+            -L 127.0.0.1:13074:192.168.49.2:30730 \
+            -o StrictHostKeyChecking=accept-new \
+            -o ExitOnForwardFailure=yes \
+            -o ServerAliveInterval=60 \
+            ubuntu@172.31.26.90 &
+
+          echo "SSH_TUNNEL_PID=$!" >> "$GITHUB_ENV"
+
+      - name: Wait for Application Tunnel
+        run: |
+          for i in {1..15}; do
+            if nc -z 127.0.0.1 13074; then
+              echo "Application tunnel is ready."
+              exit 0
+            fi
+
+            echo "Waiting for SSH tunnel..."
+            sleep 2
+          done
+
+          echo "SSH tunnel failed to start."
+          exit 1
+
+      - name: Check Application HTTP Response
+        run: |
+          HTTP_STATUS=$(curl -sSL \
+            -o /tmp/smoke-test.html \
+            -w "%{http_code}" \
+            --max-time 30 \
+            http://127.0.0.1:13074/)
+
+          echo "HTTP Status: $HTTP_STATUS"
+
+          if [ "$HTTP_STATUS" != "200" ]; then
+            echo "Application health check failed."
+            exit 1
+          fi
+
+      - name: Verify Application Heading
+        run: |
+          if grep -qi "Todo List - GitHub Actions Deployment" /tmp/smoke-test.html; then
+            echo "Expected application heading found."
+          else
+            echo "Expected application heading not found."
+            exit 1
+          fi
+
+      - name: Cleanup SSH Tunnel
+        if: always()
+        run: |
+          if [ -n "${SSH_TUNNEL_PID:-}" ]; then
+            kill "$SSH_TUNNEL_PID" 2>/dev/null || true
+          fi
+
+          if [ -n "${SSH_KEY_FILE:-}" ]; then
+            rm -f "$SSH_KEY_FILE"
+          fi
+
+          rm -f /tmp/smoke-test.html
+
+          echo "SSH tunnel and temporary files cleaned up."
