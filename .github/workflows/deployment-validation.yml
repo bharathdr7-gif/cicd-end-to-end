@@ -9,6 +9,10 @@ on:
     branches:
       - main
 
+concurrency:
+  group: deployment-validation
+  cancel-in-progress: false
+
 jobs:
   deployment-validation:
     name: Kubernetes Deployment Validation
@@ -18,11 +22,17 @@ jobs:
     runs-on: self-hosted
 
     steps:
+      # -----------------------------------------
+      # STEP 1: Checkout Application Repository
+      # -----------------------------------------
       - name: Checkout Application Repository
         uses: actions/checkout@v4
         with:
           ref: main
 
+      # -----------------------------------------
+      # STEP 2: Verify Runner Environment
+      # -----------------------------------------
       - name: Verify Runner Environment
         run: |
           echo "Running on GitHub Actions self-hosted runner"
@@ -37,3 +47,229 @@ jobs:
 
           echo "SSH version:"
           ssh -V
+
+      # -----------------------------------------
+      # STEP 3: Start SSH Tunnels
+      # -----------------------------------------
+      - name: Start SSH Tunnels
+        run: |
+          set -e
+
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          chmod 600 ~/.ssh/jenkins_tunnel
+
+          ssh-keyscan -H 172.31.26.90 >> ~/.ssh/known_hosts
+
+          # Kubernetes API tunnel
+          ssh -M -S "$RUNNER_TEMP/k8s-api-tunnel.sock" \
+            -i ~/.ssh/jenkins_tunnel \
+            -f -N \
+            -L 18443:192.168.49.2:8443 \
+            -o ExitOnForwardFailure=yes \
+            -o ServerAliveInterval=60 \
+            -o ControlPersist=yes \
+            ubuntu@172.31.26.90
+
+          # Django application tunnel
+          ssh -M -S "$RUNNER_TEMP/app-tunnel.sock" \
+            -i ~/.ssh/jenkins_tunnel \
+            -f -N \
+            -L 13073:192.168.49.2:30730 \
+            -o ExitOnForwardFailure=yes \
+            -o ServerAliveInterval=60 \
+            -o ControlPersist=yes \
+            ubuntu@172.31.26.90
+
+          sleep 2
+
+          echo "Checking SSH tunnels..."
+
+          ss -lntp | grep -E '18443|13073'
+
+          echo "Both SSH tunnels started successfully"
+
+      # -----------------------------------------
+      # STEP 4: Verify Kubernetes Connectivity
+      # -----------------------------------------
+      - name: Verify Kubernetes Connectivity
+        run: |
+          set -e
+
+          echo "Checking Kubernetes nodes..."
+          kubectl get nodes
+
+          echo "Checking Kubernetes pods..."
+          kubectl get pods -n default
+
+      # -----------------------------------------
+      # STEP 5: Verify Argo CD
+      # -----------------------------------------
+      - name: Verify Argo CD Application
+        run: |
+          set -e
+
+          kubectl get applications -n argocd
+
+          SYNC_STATUS=$(kubectl get application cicd-e2e-app \
+            -n argocd \
+            -o jsonpath='{.status.sync.status}')
+
+          HEALTH_STATUS=$(kubectl get application cicd-e2e-app \
+            -n argocd \
+            -o jsonpath='{.status.health.status}')
+
+          echo "Argo CD Sync Status: $SYNC_STATUS"
+          echo "Argo CD Health Status: $HEALTH_STATUS"
+
+          test "$SYNC_STATUS" = "Synced"
+          test "$HEALTH_STATUS" = "Healthy"
+
+          echo "Argo CD validation successful"
+
+      # -----------------------------------------
+      # STEP 6: Verify Docker Image
+      # -----------------------------------------
+      - name: Verify Deployment Image
+        run: |
+          set -e
+
+          DEPLOY_IMAGE=$(kubectl get deployment cicd-e2e \
+            -n default \
+            -o jsonpath='{.spec.template.spec.containers[0].image}')
+
+          MIGRATION_IMAGE=$(kubectl get job cicd-e2e-migration \
+            -n default \
+            -o jsonpath='{.spec.template.spec.containers[0].image}')
+
+          echo "Deployment image: $DEPLOY_IMAGE"
+          echo "Migration Job image: $MIGRATION_IMAGE"
+
+          if [ "$DEPLOY_IMAGE" != "$MIGRATION_IMAGE" ]; then
+            echo "ERROR: Deployment and Migration Job images do not match"
+            exit 1
+          fi
+
+          echo "Docker image verification successful"
+
+      # -----------------------------------------
+      # STEP 7: Verify Deployment Replicas
+      # -----------------------------------------
+      - name: Verify Deployment Replicas
+        run: |
+          set -e
+
+          kubectl get deployment cicd-e2e -n default
+
+          READY=$(kubectl get deployment cicd-e2e \
+            -n default \
+            -o jsonpath='{.status.readyReplicas}')
+
+          AVAILABLE=$(kubectl get deployment cicd-e2e \
+            -n default \
+            -o jsonpath='{.status.availableReplicas}')
+
+          echo "Ready replicas: $READY"
+          echo "Available replicas: $AVAILABLE"
+
+          test "$READY" = "3"
+          test "$AVAILABLE" = "3"
+
+          echo "Deployment replica validation successful"
+
+      # -----------------------------------------
+      # STEP 8: Verify Deployment Rollout
+      # -----------------------------------------
+      - name: Verify Deployment Rollout
+        run: |
+          set -e
+
+          kubectl rollout status deployment/cicd-e2e \
+            -n default \
+            --timeout=300s
+
+          echo "Deployment rollout successful"
+
+      # -----------------------------------------
+      # STEP 9: Verify Application Pods
+      # -----------------------------------------
+      - name: Verify Application Pods
+        run: |
+          set -e
+
+          kubectl get pods \
+            -n default \
+            -l app=cicd-e2e \
+            -o wide
+
+          READY_PODS=$(kubectl get pods \
+            -n default \
+            -l app=cicd-e2e \
+            --field-selector=status.phase=Running \
+            -o jsonpath='{range .items[*]}{.status.containerStatuses[0].ready}{"\n"}{end}' \
+            | grep -c '^true$' || true)
+
+          echo "Ready application pods: $READY_PODS"
+
+          test "$READY_PODS" = "3"
+
+          echo "Application pod validation successful"
+
+      # -----------------------------------------
+      # STEP 10: Verify Kubernetes Service
+      # -----------------------------------------
+      - name: Verify Kubernetes Service
+        run: |
+          set -e
+
+          kubectl get svc cicd-e2e-service -n default
+
+          NODE_PORT=$(kubectl get svc cicd-e2e-service \
+            -n default \
+            -o jsonpath='{.spec.ports[0].nodePort}')
+
+          echo "Application NodePort: $NODE_PORT"
+
+          test "$NODE_PORT" = "30730"
+
+          echo "Kubernetes Service validation successful"
+
+      # -----------------------------------------
+      # STEP 11: Application HTTP Smoke Test
+      # -----------------------------------------
+      - name: Application Smoke Test
+        run: |
+          set -e
+
+          echo "Testing Django application..."
+
+          HTTP_STATUS=$(curl -sS -L \
+            -o /dev/null \
+            -w "%{http_code}" \
+            --max-time 30 \
+            http://localhost:13073)
+
+          echo "Application HTTP Status: $HTTP_STATUS"
+
+          if [ "$HTTP_STATUS" != "200" ]; then
+            echo "ERROR: Application smoke test failed"
+            exit 1
+          fi
+
+          echo "Application smoke test successful"
+
+      # -----------------------------------------
+      # STEP 12: Cleanup SSH Tunnels
+      # -----------------------------------------
+      - name: Cleanup SSH Tunnels
+        if: always()
+        run: |
+          echo "Cleaning up SSH tunnels..."
+
+          ssh -S "$RUNNER_TEMP/k8s-api-tunnel.sock" \
+            -O exit ubuntu@172.31.26.90 || true
+
+          ssh -S "$RUNNER_TEMP/app-tunnel.sock" \
+            -O exit ubuntu@172.31.26.90 || true
+
+          echo "SSH tunnel cleanup completed"
