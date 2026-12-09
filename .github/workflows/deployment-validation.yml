@@ -8,3 +8,32 @@ on:
       - completed
     branches:
       - main
+
+jobs:
+  deployment-validation:
+    name: Kubernetes Deployment Validation
+
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+
+    runs-on: self-hosted
+
+    steps:
+      - name: Checkout Application Repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Verify Runner Environment
+        run: |
+          echo "Running on GitHub Actions self-hosted runner"
+          echo "Hostname: $(hostname)"
+          echo "User: $(whoami)"
+
+          echo "Docker version:"
+          docker --version
+
+          echo "Kubectl version:"
+          kubectl version --client
+
+          echo "SSH version:"
+          ssh -V
