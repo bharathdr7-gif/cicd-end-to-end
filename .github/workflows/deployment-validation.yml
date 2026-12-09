@@ -1,0 +1,10 @@
+name: Deployment Validation
+
+on:
+  workflow_run:
+    workflows:
+      - Migration Validation
+    types:
+      - completed
+    branches:
+      - main
