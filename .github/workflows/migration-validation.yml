@@ -26,16 +26,22 @@ jobs:
 
           TUNNEL_PID=""
 
+          # Cleanup only the SSH tunnel started by this workflow.
           cleanup() {
             echo "Cleaning up SSH tunnel..."
-            if [[ -n "$TUNNEL_PID" ]]; then
+
+            if [[ -n "$TUNNEL_PID" ]] && kill -0 "$TUNNEL_PID" 2>/dev/null; then
               kill "$TUNNEL_PID" 2>/dev/null || true
               wait "$TUNNEL_PID" 2>/dev/null || true
+              echo "SSH tunnel stopped."
+            else
+              echo "No active workflow SSH tunnel to clean up."
             fi
           }
 
           trap cleanup EXIT
 
+          # Validate the expected Docker image tag.
           if [[ ! "$EXPECTED_IMAGE_TAG" =~ ^[a-f0-9]{40}$ ]]; then
             echo "ERROR: Expected image tag must be a full 40-character commit SHA."
             exit 1
@@ -45,26 +51,48 @@ jobs:
 
           echo "Expected image: $EXPECTED_IMAGE"
 
+          # Check whether the local forwarding port is available.
+          echo "Checking port 18443..."
+
+          if ss -lnt | grep -q ':18443 '; then
+            echo "ERROR: Port 18443 is already in use."
+            ss -lntp | grep ':18443 ' || true
+            exit 1
+          fi
+
+          echo "Port 18443 is available."
+
+          # Start the SSH tunnel.
           echo "Starting SSH tunnel..."
 
           ssh -i /home/ubuntu/.ssh/jenkins_tunnel \
             -o BatchMode=yes \
             -o ExitOnForwardFailure=yes \
+            -o ConnectTimeout=10 \
             -o ServerAliveInterval=60 \
-            -N -L 18443:127.0.0.1:32771 \
+            -o ServerAliveCountMax=3 \
+            -N -L 127.0.0.1:18443:127.0.0.1:32771 \
             ubuntu@172.31.26.90 &
 
           TUNNEL_PID=$!
 
+          # Wait for the Kubernetes API to become reachable.
           echo "Waiting for Kubernetes API..."
 
           API_READY=false
 
           for i in $(seq 1 30); do
+
+            if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then
+              echo "ERROR: SSH tunnel process exited unexpectedly."
+              exit 1
+            fi
+
             if curl -ksSf https://localhost:18443/readyz >/dev/null; then
               API_READY=true
               break
             fi
+
             sleep 2
           done
 
@@ -75,13 +103,16 @@ jobs:
 
           echo "Kubernetes API is reachable."
 
+          # Verify Kubernetes connectivity.
           kubectl get nodes
 
-          echo "Waiting for Argo CD application..."
+          # Wait for Argo CD and migration Job to reflect the expected image.
+          echo "Waiting for Argo CD application and migration Job..."
 
           APP_READY=false
 
           for i in $(seq 1 60); do
+
             SYNC_STATUS=$(kubectl get application cicd-e2e-app \
               -n argocd -o jsonpath='{.status.sync.status}' 2>/dev/null || true)
 
@@ -98,6 +129,7 @@ jobs:
             if [[ "$SYNC_STATUS" == "Synced" ]] &&
                [[ "$HEALTH_STATUS" == "Healthy" ]] &&
                [[ "$JOB_IMAGE" == "$EXPECTED_IMAGE" ]]; then
+
               APP_READY=true
               break
             fi
@@ -112,6 +144,7 @@ jobs:
 
           echo "Expected migration Job image confirmed."
 
+          # Wait for database migration Job completion.
           echo "Waiting for migration Job completion..."
 
           if ! kubectl wait \
@@ -122,7 +155,10 @@ jobs:
 
             echo "ERROR: Migration Job did not complete successfully."
 
+            echo "Migration Job details:"
             kubectl describe job cicd-e2e-migration -n default || true
+
+            echo "Migration Job logs:"
             kubectl logs job/cicd-e2e-migration -n default || true
 
             exit 1
@@ -130,7 +166,9 @@ jobs:
 
           echo "Migration Job completed successfully."
 
+          # Display migration logs.
           echo "Migration logs:"
+
           kubectl logs job/cicd-e2e-migration -n default
 
           echo "Migration validation successful."
