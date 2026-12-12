@@ -1,10 +1,6 @@
 name: Trivy Security Scan
 
 on:
-  push:
-    branches:
-      - security/trivy-django-upgrade
-
   workflow_dispatch:
 
 jobs:

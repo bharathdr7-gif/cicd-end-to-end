@@ -1,10 +1,5 @@
 name: GitOps Manifest Update
-
 on:
-  push:
-    branches:
-      - security/trivy-django-upgrade
-
   workflow_dispatch:
 
 permissions:
